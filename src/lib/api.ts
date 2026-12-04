@@ -1,9 +1,10 @@
 import type { IndexedFormasi, RawFormasi, SscasnEvent } from './types'
 
 const API_BASE = '/api/sscasn'
-const CACHE_TTL_MS = 15 * 60 * 1000 // 15 minutes
 const DB_NAME = 'sscasn-dashboard-cache'
 const STORE_NAME = 'formasi'
+
+const memoryCache = new Map<string, { items: IndexedFormasi[]; fetchedAt: number }>()
 
 interface CachedPayload {
   eventId: string
@@ -143,11 +144,17 @@ export async function fetchFormasiByEvent(
   const { forceRefresh = false, onProgress } = options ?? {}
 
   if (!forceRefresh) {
+    const memCached = memoryCache.get(eventId)
+    if (memCached) {
+      return { items: memCached.items, fromCache: true, fetchedAt: memCached.fetchedAt }
+    }
+
     onProgress?.({ phase: 'cache', receivedBytes: 0, totalBytes: null })
     const cached = await getCachedFormasi(eventId)
-    if (cached && Date.now() - cached.fetchedAt < CACHE_TTL_MS && Array.isArray(cached.data)) {
+    if (cached && Array.isArray(cached.data)) {
       onProgress?.({ phase: 'indexing', receivedBytes: 0, totalBytes: null })
       const items = indexFormasiList(cached.data)
+      memoryCache.set(eventId, { items, fetchedAt: cached.fetchedAt })
       return { items, fromCache: true, fetchedAt: cached.fetchedAt }
     }
   }
@@ -197,5 +204,6 @@ export async function fetchFormasiByEvent(
 
   onProgress?.({ phase: 'indexing', receivedBytes: jsonText.length, totalBytes })
   const items = indexFormasiList(rawData)
+  memoryCache.set(eventId, { items, fetchedAt })
   return { items, fromCache: false, fetchedAt }
 }
